@@ -97,7 +97,7 @@
     ['price', /prix|p\.?\s?u\b|^pu\b|tarif|cout unit/],
     ['vat', /\btva\b|taxe/],
     ['qty', /^qte|quantit|^qt\b|^nb\b|nombre/],
-    ['unit', /^unit(e|es)?\b|^u\.?$|^un\.?$/],
+    ['unit', /^unit(e|es)?\b|^u\.?$|^un\.?$|^u\.?\s?v\.?$|^uv$/],
     ['ref', /^ref|reference|^code/],
     ['desc', /designation|description|libelle|prestation|article|produit|intitule|travaux|detail|ouvrage/],
   ];
@@ -134,8 +134,8 @@
     const m = /(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/.exec(String(v || '')); if (!m) return '';
     const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
   };
-  function toDoc(sheet) {
-    const rows = sheet.rows.filter(Boolean), t = findTable(rows);
+  function toDoc(sheet, forced) {
+    const rows = sheet.rows.filter(Boolean), t = forced || findTable(rows);
     if (!t) throw new Error('Aucune ligne de devis trouvée dans ce fichier. Utilisez le modèle Excel proposé.');
     const M = t.map, cell = (r, k) => (M[k] != null ? r[M[k]] : '');
     const defVat = num(db.settings.defaultVat), exempt = !!db.company.vatExempt;
@@ -171,7 +171,10 @@
         if (/^sous[- ]?total/.test(f)) doc.lines.push({ type: 'subtotal', ref: '', desc: 'Sous Total', qty: 0, unit: '', price: 0, vat: 0 });
         continue;
       }
-      if (desc && qty == null && price == null && total == null) { doc.lines.push({ type: 'title', ref: '', desc, qty: 0, unit: '', price: 0, vat: 0 }); continue; }
+      const unitTxt = String(cell(r, 'unit') || '').trim();
+      if (desc && qty == null && price == null && (total == null || (M.qty != null && !unitTxt))) { doc.lines.push({ type: 'title', ref: '', desc, qty: 0, unit: '', price: 0, vat: 0 }); continue; }
+      const priceCell = M.price != null ? cell(r, 'price') : cell(r, 'total');
+      if (price == null && total == null && priceCell !== '' && priceCell != null) doc.notes = (doc.notes ? doc.notes + '\n' : '') + `${desc} : « ${String(priceCell).trim()} »`;
       let q = qty != null ? qty : 1, p = price;
       if (p == null && total != null) p = q ? total / q : total;
       if (vat != null && vat > 0 && vat <= 1) vat *= 100;            // 20 % saisi au format pourcentage d'Excel (0,2)
@@ -225,13 +228,54 @@
   }
 
   /* ---------- écran d'import ---------- */
-  let file = null, sheets = null;
+  let file = null, sheets = null, table = null;
+  /* ---------- choix des colonnes : ligne des titres et correspondance de chaque colonne ---------- */
+  const FIELDS = [['desc', 'Désignation', true], ['qty', 'Quantité'], ['unit', 'Unité'], ['price', 'Prix unitaire HT'], ['total', 'Total de la ligne'], ['vat', 'TVA'], ['ref', 'Référence']];
+  const letter = c => { let s = ''; c++; while (c > 0) { const m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); } return s; };
+  const short = v => { const t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); return t.length > 28 ? t.slice(0, 27) + '…' : t; };
+  const curSheet = () => sheets[+(($('#xlSheet') || {}).value || 0)];
+  function renderMap() {
+    const box = $('#xlMap'); if (!box || !sheets) return;
+    const rows = curSheet().rows.filter(Boolean);
+    if (!table) table = findTable(rows) || { i: -1, map: {} };
+    const width = Math.max(1, ...rows.slice(0, 200).map(r => r.length));
+    const head = table.i >= 0 ? rows[table.i] || [] : [];
+    // libellé d'une colonne : son titre, sinon un exemple de contenu
+    const colLabel = c => { const h = short(head[c]); if (h) return `${letter(c)} — ${h}`; const ex = rows.slice(table.i + 1, table.i + 30).map(r => r[c]).find(v => v !== '' && v != null); return `${letter(c)}${ex != null ? ' — ex. ' + short(ex) : ''}`; };
+    const rowOpts = rows.slice(0, 40).map((r, i) => `<option value="${i}" ${table.i === i ? 'selected' : ''}>Ligne ${i + 1} : ${esc(r.filter(v => v !== '' && v != null).slice(0, 5).map(short).join(' | ') || '(vide)')}</option>`).join('');
+    box.innerHTML = `<div class="xl-map"><h3 style="margin:16px 0 4px">Colonnes à prendre en compte</h3>
+      <p class="muted" style="font-size:.85rem;margin:0 0 10px">OptiDevis a reconnu les colonnes ci-dessous. Changez-les si besoin : l'aperçu se met à jour.</p>
+      <div class="field"><label>Ligne des titres du tableau</label><select id="xlHead"><option value="-1" ${table.i < 0 ? 'selected' : ''}>Aucune (le tableau n'a pas de titres)</option>${rowOpts}</select></div>
+      <div class="xl-grid">${FIELDS.map(([k, l, req]) => `<div class="field"><label>${l}${req ? ' *' : ''}</label><select data-xlk="${k}"><option value="">— ne pas utiliser —</option>${Array.from({ length: width }, (_, c) => `<option value="${c}" ${table.map[k] === c ? 'selected' : ''}>${esc(colLabel(c))}</option>`).join('')}</select></div>`).join('')}</div>
+      <p class="muted" style="font-size:.8rem;margin:2px 0 0">Plusieurs colonnes de prix (par exemple vos tarifs et ceux d'un expert) ? Choisissez celle à reprendre. Une colonne de <b>totaux</b> peut servir seule : choisissez-la dans « Total de la ligne » et « ne pas utiliser » pour le prix unitaire, le prix est alors calculé (total ÷ quantité).</p>
+      <div id="xlPrev"></div></div>`;
+    $('#xlHead').onchange = e => {
+      const i = +e.target.value;
+      if (i < 0) { const g = findTable(rows.filter((_, k) => k > 0)); table = { i: -1, map: g ? g.map : {} }; }
+      else { const m = mapHeader(rows[i]); table = { i, map: m }; }
+      renderMap();
+    };
+    box.querySelectorAll('[data-xlk]').forEach(s => { s.onchange = () => { const k = s.dataset.xlk; if (s.value === '') delete table.map[k]; else table.map[k] = +s.value; renderPrev(); }; });
+    renderPrev();
+  }
+  function renderPrev() {
+    const el = $('#xlPrev'); if (!el) return;
+    if (table.map.desc == null) { el.innerHTML = '<p class="form-err" style="margin:8px 0">Choisissez la colonne « Désignation ».</p>'; $('#xlGo').disabled = true; return; }
+    let d; try { d = toDoc(curSheet(), table); } catch (e) { el.innerHTML = `<p class="form-err">${esc(e.message)}</p>`; return; }
+    const items = d.lines.filter(l => l.type !== 'subtotal').slice(0, 6), n = d.lines.filter(l => l.type === 'item').length;
+    $('#xlGo').disabled = !n;
+    el.innerHTML = `<p class="muted" style="font-size:.85rem;margin:10px 0 6px">Aperçu : <b>${n} ligne${n > 1 ? 's' : ''}</b> de prestation${d.lines.length > 6 ? ' (6 premières affichées)' : ''}</p>
+      <div style="overflow-x:auto"><table class="list xl-prev"><thead><tr><th>Désignation</th><th class="right">Qté</th><th>Unité</th><th class="right">PU HT</th><th class="right">TVA</th><th class="right">Total HT</th></tr></thead><tbody>${items.map(l => l.type === 'title'
+        ? `<tr class="kindrow"><td colspan="6"><b>${esc(l.desc)}</b></td></tr>`
+        : `<tr><td>${esc(l.desc)}</td><td class="right">${fmtNum.format(l.qty)}</td><td>${esc(l.unit)}</td><td class="right">${money(l.price)}</td><td class="right">${fmtNum.format(l.vat)} %</td><td class="right">${money(l.qty * l.price)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Aucune ligne avec ces colonnes.</td></tr>'}</tbody></table></div>`;
+  }
   function excelOpen() {
     document.querySelectorAll('.seg2 [data-act]').forEach(b => b.classList.toggle('on', b.dataset.act === 'imp-excel'));
     file = null; sheets = null;
     $('#impBody').innerHTML = `<p class="muted" style="margin:10px 0">Votre devis est dans un tableau Excel ? Déposez le fichier : OptiDevis reconnaît les colonnes (désignation, quantité, unité, prix, TVA, référence) et recrée le devis. Vous vérifiez et corrigez avant de le créer. Le fichier est lu sur votre appareil, il n'est envoyé nulle part.</p>
       <label class="dropzone" id="xlDrop"><input type="file" id="xlFile" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden><b>Choisir un fichier Excel</b><span class="muted">.xlsx ou .csv — ou glissez-le ici</span><span id="xlName" class="muted"></span></label>
       <div class="field" id="xlSheetF" hidden style="margin-top:12px"><label>Feuille à importer</label><select id="xlSheet"></select></div>
+      <div id="xlMap"></div>
       <p class="muted" style="font-size:.82rem;margin:12px 0">Pas encore de tableau ? <a href="#" data-act="xl-template">Télécharger le modèle Excel</a> : une ligne par prestation, puis importez-le ici.</p>
       <div class="form-err" id="impErr" hidden></div>
       <div class="row" style="justify-content:flex-end"><button class="btn primary" id="xlGo" data-act="xl-run" disabled>Lire le fichier</button></div>`;
@@ -248,7 +292,9 @@
         sheets = sheets.filter(s => s.rows.some(r => r && r.some(v => v !== '' && v != null)));
         if (!sheets.length) throw new Error('Ce fichier est vide.');
         const sel = $('#xlSheet'); sel.innerHTML = sheets.map((s, i) => `<option value="${i}">${esc(s.name)}</option>`).join('');
+        sel.onchange = () => { table = null; renderMap(); };
         $('#xlSheetF').hidden = sheets.length < 2; $('#xlGo').disabled = false;
+        table = null; renderMap();
       } catch (e) { err.hidden = false; err.textContent = e.message || 'Fichier illisible.'; $('#xlGo').disabled = true; }
     };
     inp.onchange = () => set(inp.files[0]);
@@ -258,11 +304,14 @@
   function excelRun() {
     const err = $('#impErr'); err.hidden = true; if (!sheets) return;
     try {
-      const doc = toDoc(sheets[+($('#xlSheet').value || 0)]);
+      const doc = toDoc(curSheet(), table);
       if (!doc.lines.some(l => l.type === 'item')) throw new Error('Aucune ligne avec un prix trouvée. Vérifiez que le tableau a une colonne « Désignation » et une colonne « Prix » (ou utilisez le modèle).');
       imp.doc = doc; imp.source = 'excel'; imp.warnings = [];
       const n = doc.lines.filter(l => l.type === 'item').length;
       if (!doc.client.name) imp.warnings.push('Client non trouvé dans le fichier : indiquez-le ci-dessous.');
+      const zero = doc.lines.filter(l => l.type === 'item' && !l.price).length;
+      if (zero) imp.warnings.push(`${zero} ligne${zero > 1 ? 's' : ''} sans tarif dans la colonne choisie (prix à 0 €) : complétez-les ou retirez-les.${doc.notes ? ' Remarques trouvées : ' + doc.notes.split('\n').join(' · ') : ''}`);
+      doc.notes = '';
       importReview(); toast(`${n} ligne${n > 1 ? 's' : ''} importée${n > 1 ? 's' : ''} depuis ${file.name}`);
     } catch (e) { err.hidden = false; err.textContent = e.message; }
   }

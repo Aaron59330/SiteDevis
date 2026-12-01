@@ -1212,3 +1212,9 @@ body.portal #nav, body.portal #bottomnav, body.portal #notifbox, body.portal #sa
 /* Listes déroulantes : options toujours lisibles (fond et texte du thème, pas la couleur du badge) */
 select option, select optgroup { background-color: var(--card); color: var(--text); font-weight: 500; }
 .tr-catsel option { font-size: .9rem; }
+
+/* import Excel : choix des colonnes */
+.xl-map { border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 16px 12px; margin-top: 14px; background: var(--card2); }
+.xl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 12px; }
+.xl-prev td, .xl-prev th { font-size: .85rem; padding: 6px 8px; }
+.xl-prev td.right, .xl-prev th.right { white-space: nowrap; }
