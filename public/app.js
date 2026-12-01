@@ -315,7 +315,7 @@ function renderQuotesWith(all, sum, list) {
   return `
   <div class="row between" style="margin-bottom:16px">
     <h1>Mes devis</h1>
-    <div class="row"><button class="btn" data-act="import-pdf" title="Importer un devis ou une facture (PDF ou photo)">Importer (PDF / photo)</button><button class="btn" data-act="tpl-open" title="Devis de départ pour votre métier : couvreur, plaquiste, plombier…">Modèles par métier</button><button class="btn primary" data-act="new-quote">＋ Nouveau devis</button></div>
+    <div class="row"><button class="btn" data-act="import-pdf" title="Importer un devis ou une facture (PDF, Excel ou photo)">Importer (PDF / Excel / photo)</button><button class="btn" data-act="tpl-open" title="Devis de départ pour votre métier : couvreur, plaquiste, plombier…">Modèles par métier</button><button class="btn primary" data-act="new-quote">＋ Nouveau devis</button></div>
   </div>
   ${!db.company.name ? `<div class="card" style="border-color:var(--warn)">👋 Commencez par renseigner <a href="#" data-act="goto-company">votre entreprise</a> (logo, coordonnées, IBAN, mentions légales) : tout sera repris automatiquement sur vos devis. Vous pouvez aussi <a href="#" data-act="demo">charger un exemple</a> pour voir le résultat.</div>` : ''}
   <div class="stats six">

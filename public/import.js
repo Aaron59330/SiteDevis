@@ -7,9 +7,8 @@ const b64 = buf => { let s = ''; const a = new Uint8Array(buf); for (let i = 0; 
 function importOpen() {
   const cfg = session.config, ai = !!cfg.importAi, free = !!cfg.importFree;
   imp.file = null; imp.doc = null;
-  if (!ai && !free) return toast('L\'import de PDF n\'est pas disponible sur ce serveur.');
   openModal(`<div class="modal-wide" id="impBox"><div class="row between"><h2 style="margin:0">Importer un devis ou une facture</h2><button class="btn small" data-act="close-modal">Fermer</button></div>
-    <div class="seg2" style="margin:12px 0 4px"><button type="button" class="on" data-act="import-pdf">PDF</button><button type="button" data-act="imp-photo">Photo</button></div>
+    <div class="seg2" style="margin:12px 0 4px"><button type="button" class="on" data-act="import-pdf">PDF</button><button type="button" data-act="imp-excel">Excel</button><button type="button" data-act="imp-photo">Photo</button></div>
     <div id="impBody"><p class="muted" style="margin:10px 0">Vous avez un devis ou une facture fait sur un autre site ou un autre logiciel ? Déposez son PDF : OptiDevis le relit et le recrée à l'identique (lignes, quantités, prix, client, échéancier). Vous vérifiez et corrigez avant de le créer.</p>
       <label class="dropzone" id="impDrop"><input type="file" id="impFile" accept="application/pdf,.pdf" hidden><b>Choisir un fichier PDF</b><span class="muted">ou glissez-le ici (8 Mo maximum)</span><span id="impName" class="muted"></span></label>
       <div class="field" style="margin-top:14px"><label>Méthode de lecture</label>
@@ -17,6 +16,7 @@ function importOpen() {
         ${free ? `<label class="check"><input type="radio" name="impMethod" value="text" ${ai ? '' : 'checked'}> <span><b>Lecture gratuite</b> sur notre serveur, sans IA ni envoi à un tiers (PDF contenant du texte uniquement). Vérifiez bien le résultat.</span></label>` : ''}</div>
       <div class="form-err" id="impErr" hidden></div>
       <div class="row" style="justify-content:flex-end"><button class="btn primary" id="impGo" data-act="imp-run" disabled>Lire le PDF</button></div></div></div>`);
+  if (!ai && !free) { if (actions['imp-excel']) actions['imp-excel'](); return; }   // pas de lecture PDF sur ce serveur : Excel directement
   const inp = $('#impFile'), drop = $('#impDrop');
   const set = f => { if (!f) return; if (!/pdf$/i.test(f.type || f.name)) return toast('Choisissez un fichier PDF'); if (f.size > 8e6) return toast('Fichier trop volumineux (8 Mo maximum)'); imp.file = f; $('#impName').textContent = f.name + ' — ' + Math.round(f.size / 1024) + ' Ko'; $('#impGo').disabled = false; };
   inp.onchange = () => set(inp.files[0]);
@@ -49,13 +49,13 @@ function impCheck() {
   const d = imp.doc, t = impTotals(), el = $('#impCheck'); if (!el) return;
   const ref = d.totalTtc || d.totalHt, mine = d.totalTtc ? t.ttc : t.ht;
   el.className = 'notice ' + (!ref ? '' : Math.abs(ref - mine) < 0.02 ? 'ok' : 'bad');
-  el.innerHTML = `Total calculé par OptiDevis : <b>${money(t.ttc)} TTC</b> (${money(t.ht)} HT)` + (ref ? ` — total du PDF : <b>${money(ref)}</b> ${Math.abs(ref - mine) < 0.02 ? '✓ identique' : '⚠ différent : vérifiez les lignes, quantités et TVA'}` : ' — le PDF ne donne pas de total à comparer.');
+  el.innerHTML = `Total calculé par OptiDevis : <b>${money(t.ttc)} TTC</b> (${money(t.ht)} HT)` + (ref ? ` — total du ${imp.source === 'excel' ? 'fichier' : 'PDF'} : <b>${money(ref)}</b> ${Math.abs(ref - mine) < 0.02 ? '✓ identique' : '⚠ différent : vérifiez les lignes, quantités et TVA'}` : ` — le ${imp.source === 'excel' ? 'fichier' : 'PDF'} ne donne pas de total à comparer.`);
 }
 function importReview() {
   const d = imp.doc, cl = d.client, match = db.clients.find(c => normName(c.name) === normName(cl.name) && cl.name);
   const isI = d.kind === 'facture';
   $('#impBody').innerHTML = `
-    <div class="notice ${imp.source === 'ia' ? 'ok' : ''}" style="margin:10px 0">Document lu ${imp.source === 'ia' ? 'par l\'IA' : 'par la lecture gratuite'}. <b>Vérifiez</b> chaque information avant de créer : vous pouvez tout corriger ici.${imp.warnings.map(w => '<br>⚠ ' + esc(w)).join('')}</div>
+    <div class="notice ${imp.source === 'ia' ? 'ok' : ''}" style="margin:10px 0">Document lu ${imp.source === 'ia' ? 'par l\'IA' : imp.source === 'excel' ? 'depuis votre fichier Excel' : 'par la lecture gratuite'}. <b>Vérifiez</b> chaque information avant de créer : vous pouvez tout corriger ici.${imp.warnings.map(w => '<br>⚠ ' + esc(w)).join('')}</div>
     <div class="grid3"><div class="field"><label>Type</label><select id="iKind"><option value="devis" ${isI ? '' : 'selected'}>Devis</option><option value="facture" ${isI ? 'selected' : ''}>Facture</option></select></div>
       <div class="field"><label>Numéro (laissez vide pour un numéro automatique)</label><input id="iNum" value="${esc(d.number)}"></div>
       <div class="field"><label>Date</label><input type="date" id="iDate" value="${d.date}"></div></div>
@@ -101,7 +101,7 @@ function importCreate() {
   }, db);
   if (isI) { q.opts = { ...q.opts, docLabel: 'FACTURE', agreeLabel: '' }; q.payMethod = 'Virement bancaire'; }
   if (auto) bumpNumber(d.kind);
-  db.quotes.push(q); save(); $('#modal').close(); toast(`${isI ? 'Facture' : 'Devis'} ${q.number} créé à partir du PDF`); go('editor', q.id);
+  db.quotes.push(q); save(); $('#modal').close(); toast(`${isI ? 'Facture' : 'Devis'} ${q.number} créé à partir du ${imp.source === 'excel' ? 'fichier Excel' : imp.source === 'photo' ? 'document photographié' : 'PDF'}`); go('editor', q.id);
 }
 /* ---- Import par photo : appareil photo du téléphone ou pellicule, lecture par IA ---- */
 const photos = [];
@@ -154,7 +154,7 @@ async function photoRun() {
 }
 Object.assign(actions, {
   'imp-photo': photoOpen, 'ph-run': photoRun, 'ph-del'(t) { photos.splice(+t.dataset.i, 1); photoThumbs(); },
-  'import-pdf': importOpen, 'imp-run': importRun, 'imp-create': importCreate, 'imp-back': importOpen,
+  'import-pdf': importOpen, 'imp-run': importRun, 'imp-create': importCreate, 'imp-back'() { if (imp.source === 'excel' && actions['imp-excel']) actions['imp-excel'](); else importOpen(); },
   'imp-del-line'(t) { impRead(); imp.doc.lines.splice(+t.closest('tr').dataset.i, 1); const tb = document.querySelector('#impLines tbody'); tb.innerHTML = impLineRows(imp.doc); impCheck(); }
 });
 document.addEventListener('input', e => {
